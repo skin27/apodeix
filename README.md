@@ -25,7 +25,7 @@ For Claude, choose one:
 npm start
 ```
 
-Then open http://localhost:3000. It only answers on this computer. A short text takes about half a minute, a page a few minutes. Reports are saved in `reports/saved`; delete a file there to forget a text. A check stops asking Claude at the cost limit you set and shows what it found until then.
+Then open http://localhost:3000. It only answers on this computer. Paste a text, or give the address of a web page to get its article into the text box. Most articles are longer than the limit of 3,000 words, so keep the part you want to check. A short text takes about half a minute, a page a few minutes. Reports are saved in `reports/saved`; delete a file there to forget a text. A check stops asking Claude at the cost limit you set and shows what it found until then.
 
 The same check without the app: `npm run check -- examples/socrates.txt`. Run it without a file name to see its options.
 

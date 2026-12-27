@@ -6,7 +6,7 @@ It is a local demo for one user, meant to be shown and published as open source.
 
 ## What happens in a run
 
-1. **Read.** Get the text, from the text box or the web page, and split it into paragraphs. Texts over about 3,000 words get a clear message and are not checked.
+1. **Read.** Get the text from the text box and split it into paragraphs. For a web address, the article on that page is put in the text box first, so that you see what will be checked and can keep only a part. Texts over 3,000 words get a clear message and are not checked.
 2. **Find the steps.** Claude marks premises, conclusions and steps, and labels each step deductive or non-deductive. It also names the main conclusion.
 3. **Translate.** Claude writes each deductive step as a Lean statement, linked to its sentences. From then on that statement is fixed.
 4. **Read back.** A separate Claude call sees only the Lean statement and says in plain language what it means. If that differs from the original sentence, the paragraph is marked "translation uncertain".
