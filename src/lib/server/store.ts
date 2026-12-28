@@ -11,10 +11,12 @@ export interface SavedReport {
   report: Report;
 }
 
+/** Raise this when the check gets better, so that a text is checked again instead of reopening an outdated report. */
+const CHECKER = 2;
 const ID = /^\d+-[0-9a-f]{16}$/;
 
 function hashOf(text: string): string {
-  return createHash('sha256').update(text.replace(/\r\n/g, '\n').trim()).digest('hex').slice(0, 16);
+  return createHash('sha256').update(`${CHECKER}\n${text.replace(/\r\n/g, '\n').trim()}`).digest('hex').slice(0, 16);
 }
 
 export function createStore(folder: string) {

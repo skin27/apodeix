@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Report } from '../src/lib/report.ts';
 import { createStore } from '../src/lib/server/store.ts';
 
-const report: Report = { sentences: [], steps: [], mainConclusion: null, score: null, costInDollars: 0.1 };
+const report: Report = { sentences: [], steps: [], mainConclusion: null, costInDollars: 0.1 };
 let folder: string;
 let store: ReturnType<typeof createStore>;
 

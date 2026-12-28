@@ -1,15 +1,25 @@
 <script lang="ts">
-  import { labelOf, toneOf, type CheckedStep } from './report.ts';
+  import CopyButton from './CopyButton.svelte';
+  import { isAboutPossibility, readableFinding, saidElsewhere } from './export.ts';
+  import { labelOf, toneOf, type CheckedStep, type Level, type Sentence } from './report.ts';
 
   interface Props {
     step: CheckedStep;
+    sentences: Sentence[];
     selected: boolean;
     onselect: () => void;
   }
-  let { step, selected, onselect }: Props = $props();
+  let { step, sentences, selected, onselect }: Props = $props();
 
   const outcome = $derived(step.outcome);
+  const note = $derived(outcome?.missingPremiseNote);
+  const saidIn = $derived(saidElsewhere(step, sentences));
+  const aboutPossibility = $derived(isAboutPossibility(step));
 </script>
+
+{#snippet claims(level: Level)}
+  {#if aboutPossibility}<span class="level">{level}</span>{/if}
+{/snippet}
 
 <article id="note-{step.id}" class={[toneOf(step), { selected }]}>
   <h3>
@@ -19,17 +29,20 @@
       {#if step.restsOnFailedStep}<span class="rests">rests on a failed step</span>{/if}
     </button>
   </h3>
+  {#if !step.pending}
+    <div class="copy"><CopyButton name="finding {step.id}" text={() => readableFinding(step, sentences)} /></div>
+  {/if}
 
   <dl>
     <dt>Assumes</dt>
     {#each step.premises as premise, index (index)}
-      <dd>{premise.text}{#if premise.fromStep}{' '}<span class="from">from {premise.fromStep}</span>{/if}</dd>
+      <dd>{premise.text}{#if premise.fromStep}{' '}<span class="from">from {premise.fromStep}</span>{/if} {@render claims(premise.level)}</dd>
     {:else}
       <dd>nothing that the text states</dd>
     {/each}
     <dt>Concludes</dt>
-    <dd>{step.conclusion.text}</dd>
-    {#if outcome?.reading}
+    <dd>{step.conclusion.text} {@render claims(step.conclusion.level)}</dd>
+    {#if outcome?.reading && outcome.uncertainTranslation}
       <dt>I read this as</dt>
       <dd>{outcome.reading}</dd>
     {/if}
@@ -44,24 +57,42 @@
       <p><strong>Known mistake:</strong> {outcome.fallacy}</p>
     {/if}
     {#if outcome.missingPremise}
-      <p class="added"><strong>It would follow if you also assume:</strong> {outcome.missingPremise} <span class="from">Added by apodeix, not said in the text.</span></p>
+      <p class="added"><strong>It would follow if you also assume:</strong> {outcome.missingPremise}
+        {#if saidIn}<span class="from">The text says something like this elsewhere: “{saidIn}”</span>
+        {:else}<span class="from">Added by apodeix, not said in the text.</span>{/if}
+        {#if note}<span class="opinion"><strong>{note.obvious ? 'Easy to accept:' : 'Needs an argument:'}</strong> {note.why}</span>{/if}
+      </p>
     {/if}
     {#if outcome.lean}
       <details>
         <summary>Show formal version</summary>
+        {#if outcome.reading && !outcome.uncertainTranslation}<p class="from">In words: {outcome.reading}</p>{/if}
         {#if outcome.logic}<p class="from">Logic used: {outcome.logic}. Checked by Lean.</p>{/if}
         <pre>{outcome.lean}</pre>
       </details>
     {/if}
   {:else if step.pending}
-    <p class="from">Waiting for the verdict…</p>
+    <p class="from">Waiting for the result…</p>
+  {:else if step.assessment}
+    <dl>
+      <dt>Takes for granted</dt>
+      <dd>{step.assessment.assumption}</dd>
+      <dt>For it</dt>
+      <dd>{step.assessment.support}</dd>
+      <dt>Against it</dt>
+      <dd>{step.assessment.objection}</dd>
+      <dt>Would make it stronger</dt>
+      <dd>{step.assessment.improvement}</dd>
+    </dl>
+    <p class="from">Weighed by Claude. This is an opinion, because reasoning of this kind cannot be proven.</p>
   {:else}
-    <p class="from">This kind of reasoning can be strong or weak, but it is never valid or invalid. So it is not judged.</p>
+    <p class="from">This kind of reasoning is never valid or invalid. It was not weighed.</p>
   {/if}
 </article>
 
 <style>
   article {
+    position: relative;
     display: grid;
     /* Lets long lines in the formal version scroll instead of widening the page. */
     grid-template-columns: minmax(0, 1fr);
@@ -80,7 +111,14 @@
   }
 
   h3 {
+    padding-right: 2rem;
     font-size: 1rem;
+  }
+
+  .copy {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.7rem;
   }
 
   h3 button {
@@ -136,6 +174,20 @@
   .from {
     color: var(--muted);
     font-size: 0.85rem;
+  }
+
+  .level {
+    padding: 0 0.4em;
+    border-radius: 4px;
+    background: var(--paper);
+    color: var(--muted);
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
+  .opinion {
+    display: block;
+    margin-top: 0.4rem;
   }
 
   .warning strong {

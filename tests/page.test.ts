@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { articleText, readPage } from '../src/lib/server/page.ts';
+import { articleText, postFromFeed, readPage } from '../src/lib/server/page.ts';
 
 const FILLER = 'This sentence is only here to make the article long enough, so that it is recognised as the main text of the page. ';
 const PAGE = `<!doctype html><html><head><title>On certainty</title><script>document.body.remove()</script></head><body>
@@ -69,11 +69,32 @@ describe('fetching a page', () => {
     await expect(readPage(origin + path)).rejects.toThrow(message);
   });
 
+  it('says whether the browser of the reader may still show the page', async () => {
+    await expect(readPage(`${origin}/private`)).rejects.toMatchObject({ openInBrowser: `${origin}/private` });
+    await expect(readPage('not an address')).rejects.toMatchObject({ openInBrowser: null });
+  });
+
   it.each(['file:///C:/secret.txt', 'http://', 'not an address'])('refuses %s', async (address) => {
     await expect(readPage(address)).rejects.toThrow('not a web address');
   });
 
   it('says when a site cannot be reached', async () => {
     await expect(readPage('http://127.0.0.1:1/')).rejects.toThrow('could not be reached');
+  });
+});
+
+describe('a post in a Medium feed', () => {
+  const item = (id: string, html: string) =>
+    `<item><title><![CDATA[Post]]></title><link>https://a.medium.com/post-${id}?source=rss</link><guid isPermaLink="false">https://medium.com/p/${id}</guid><content:encoded><![CDATA[${html}]]></content:encoded></item>`;
+  const feed = Buffer.from(
+    `<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>${item('aaaaaaaa1111', '<p>Another post.</p>')}${item('bbbbbbbb2222', '<h3>Title</h3><p>I <em>think</em>.</p><figure><figcaption>Photo</figcaption></figure><p>So I am.</p>')}${item('cccccccc3333', '<p>It begins.</p><p><a href="#">Continue reading on Medium</a></p>')}</channel></rss>`,
+  );
+
+  it('is found by its id', () => {
+    expect(postFromFeed(feed, 'bbbbbbbb2222')).toBe('Title\n\nI think.\n\nSo I am.');
+  });
+
+  it.each(['dddddddd4444', 'cccccccc3333'])('is not used when missing or only partly there: %s', (id) => {
+    expect(postFromFeed(feed, id)).toBeNull();
   });
 });

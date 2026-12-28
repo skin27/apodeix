@@ -32,8 +32,24 @@ _Avoid_: Inference, paragraph
 A step that claims its conclusion must follow. Only deductive steps can be valid or invalid.
 
 **Non-deductive step**:
-A step that argues by analogy, by induction or to the best explanation. It is labelled with its kind and is neither valid nor invalid.
+A step that argues by analogy, by induction or to the best explanation. It is neither valid nor invalid, and gets an assessment instead of a verdict.
 _Avoid_: Weak step, invalid step
+
+**Level**:
+How much a statement claims: that something is actual, possible in practice, or possible in principle. Each level includes the ones after it, so what is actual is also possible, but not the other way round.
+_Avoid_: Modality, strength
+
+**Actual**:
+Said of what is, was, will be or must be so.
+_Avoid_: Real, realised
+
+**Possible in practice**:
+Said of what could really be done or happen, given how the world works, whether or not it ever does.
+_Avoid_: Physically possible, feasible
+
+**Possible in principle**:
+Said of what there is room for without contradiction, whether or not anyone could bring it about.
+_Avoid_: Logically possible, thinkable
 
 **Contradictory premises**:
 Premises that cannot all be true together. Anything follows from them, so a step that depends on them is never called valid.
@@ -62,6 +78,10 @@ A translation whose reading does not match the sentence it came from. Its verdic
 The outcome of formally checking one translated step. It never comes from a language model's opinion.
 _Avoid_: Analysis, opinion
 
+**Assessment**:
+Claude's opinion of how well a non-deductive step supports its conclusion: strong, fair or weak, with the reasons. It is never a verdict and is never counted together with verdicts.
+_Avoid_: Verdict, score, rating
+
 **Valid**:
 Said of a step whose conclusion cannot be false while its premises are true. It says nothing about whether the premises are true.
 _Avoid_: True, correct, sound, proven
@@ -75,13 +95,25 @@ Said of a step for which neither a proof nor a counterexample was found.
 _Avoid_: Invalid, unknown, failed
 
 **Resting on a failed step**:
-Said of a step that uses an earlier conclusion which did not turn out valid. The step keeps its own verdict.
+Said of a step that uses an earlier conclusion which did not turn out valid, or was assessed as weak. The step keeps its own verdict or assessment.
 _Avoid_: Invalid
 
 **Missing premise**:
-A statement absent from the source text that would make a failing step valid. It is always marked as supplied by apodeix, not by the author.
+A statement absent from the source text that would make a failing step valid. It is always marked as supplied by apodeix, unless the author says it elsewhere in the text, and comes with an opinion on whether readers will grant it.
 _Avoid_: Fix, hidden assumption
 
-**Validity score**:
-The share of decided deductive steps that are valid as written. It is always shown with the underlying counts, and a text without deductive steps has none.
-_Avoid_: Hallucination score, truth score, quality score
+**Missing argument**:
+A missing premise that readers will not grant without an argument for it. The step then leaves out more than something obvious.
+_Avoid_: Gap, leap
+
+**Finding**:
+What apodeix says about one step: its verdict or assessment, with the reasons.
+_Avoid_: Result, comment
+
+**Readable report**:
+All findings in plain language, for people.
+_Avoid_: Informal report, summary
+
+**Formal report**:
+All findings with the numbered source text, the formulas and the proofs, so that someone else or an AI can examine the check itself.
+_Avoid_: Technical report, export

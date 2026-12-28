@@ -85,6 +85,26 @@ describe('verdicts', { concurrent: true, timeout: 30_000 }, () => {
     expect(await proveAutomatically(lean, about('Ought Rains', 'Rains'), 'valid')).toMatchObject({ accepted: false });
   });
 
+  it('lets what is actual be possible, but never the other way round', async ({ expect }) => {
+    const follows = async (premise: string, conclusion: string) =>
+      (await proveAutomatically(lean, { vocabulary: [prop('Rains')], premises: [premise], conclusion }, 'valid')).accepted;
+    const all = await Promise.all([
+      follows('Rains', 'Can Rains'), follows('Can Rains', '◇ Rains'), follows('Rains', '◇ Rains'), follows('□ Rains', '¬ Can (¬ Rains)'),
+      follows('◇ Rains', 'Can Rains'), follows('Can Rains', 'Rains'), follows('◇ Rains', 'Rains'),
+    ]);
+    expect(all).toEqual([true, true, true, true, false, false, false]);
+  });
+
+  it('proves that what can happen need not happen', async ({ expect }) => {
+    const seed: Statement = { vocabulary: [prop('Grows')], premises: ['Can Grows'], conclusion: 'Grows' };
+    const twoWorlds = [
+      'intro h',
+      'exact absurd (h Unit Bool true (fun _ _ => True) (fun _ => trivial) (fun _ _ _ => trivial) (fun _ _ _ _ _ => trivial)',
+      '  (fun _ _ => True) (fun _ => trivial) (fun _ _ _ => trivial) (fun w => w = false) ⟨false, trivial, rfl⟩) (by decide)',
+    ].join('\n');
+    expect(await checkProof(lean, seed, 'invalid', twoWorlds)).toMatchObject({ accepted: true });
+  });
+
   it('tells a readable statement from an unreadable one', async ({ expect }) => {
     expect(await checkStatement(lean, rain)).toMatchObject({ accepted: true });
     expect(await checkStatement(lean, { ...rain, conclusion: 'Rains Wet' })).toMatchObject({ accepted: false });

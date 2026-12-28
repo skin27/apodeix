@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BudgetError, type Claude, type Question } from '../src/lib/claude/client.ts';
+import { countsText } from '../src/lib/export.ts';
 import { localRunner } from '../src/lib/lean/runner.ts';
 import { checkText, InputError, mapLimited, splitSentences } from '../src/lib/pipeline.ts';
-import { markFailedSupport, validityScore, type Outcome, type Verdict } from '../src/lib/report.ts';
+import { countsOf, labelOf, markFailedSupport, supportOf, type Assessment, type Outcome, type Verdict } from '../src/lib/report.ts';
 
 type Purpose = Question<never>['purpose'];
 
@@ -25,12 +26,15 @@ function scriptedClaude(answers: Partial<Record<Purpose, unknown[]>>) {
 const step = (premises: string[], conclusion: string, extra = {}) => ({
   id: 'S1',
   kind: 'deductive',
-  premises: premises.map((text) => ({ text, sentence: 1, fromStep: null })),
-  conclusion: { text: conclusion, sentence: 1 },
+  premises: premises.map((text) => ({ text, sentence: 1, fromStep: null, level: 'actual' })),
+  conclusion: { text: conclusion, sentence: 1, level: 'actual' },
   ...extra,
 });
 const one = (only: ReturnType<typeof step>) => [{ steps: [only], mainConclusionStep: 'S1' }];
 const reading = { 'read back': [{ premises: ['As read.'], conclusion: 'As read.' }], compare: [{ difference: null }] };
+
+const assessment = { assumption: 'The past is a guide.', support: 'Many cases.', objection: 'Stars die.', improvement: 'Say why.', strength: 'strong' };
+const note = { sentence: null, obvious: true, why: 'Thinking needs a thinker.' };
 
 const rain = {
   vocabulary: [{ name: 'Rains', type: 'Prop', meaning: 'it rains' }, { name: 'Wet', type: 'Prop', meaning: 'the street is wet' }],
@@ -49,12 +53,12 @@ const descartes = {
   premises: ['Thinks me'],
   conclusion: 'Real me',
 };
-const descartesAnswers = (missingPremise: { text: string; formula: string; proof: string }) => ({
+const descartesAnswers = (...missing: { text: string; formula: string; proof: string; sentence?: number; obvious?: boolean }[]) => ({
   ...reading,
   analyse: one(step(['I think.'], 'I exist.')),
   translate: [descartes],
   prove: [{ claim: 'invalid', proof: 'intro h\nexact h Unit (fun _ => True) (fun _ => False) () trivial' }],
-  repair: [{ explanation: 'Nothing says that thinkers exist.', fallacy: null, missingPremise }],
+  repair: missing.map((premise) => ({ explanation: 'Nothing says that thinkers exist.', fallacy: null, missingPremise: { ...note, ...premise } })),
 });
 
 describe('checking a text with the real Lean', { concurrent: true, timeout: 60_000 }, () => {
@@ -74,8 +78,8 @@ describe('checking a text with the real Lean', { concurrent: true, timeout: 60_0
     });
     const report = await checkText({ claude, lean: localRunner }, 'All humans are mortal. Socrates is human. So he is mortal.');
     expect(report.steps[0]!.outcome).toMatchObject({ verdict: 'valid', uncertainTranslation: null });
-    expect(report.mainConclusion).toEqual({ stepId: 'S1', supported: true });
-    expect(report.score).toMatchObject({ value: 1, valid: 1, decided: 1 });
+    expect(report.mainConclusion).toEqual({ stepId: 'S1' });
+    expect(supportOf(report.steps[0]!, report.steps)).toBe('proven');
     expect(asked.some(({ purpose }) => purpose === 'prove')).toBe(false);
   });
 
@@ -89,7 +93,6 @@ describe('checking a text with the real Lean', { concurrent: true, timeout: 60_0
     });
     const report = await checkText({ claude, lean: localRunner }, 'Rain.');
     expect(report.steps[0]!.outcome).toMatchObject({ verdict: 'invalid', fallacy: 'affirming the consequent', missingPremise: null });
-    expect(report.score).toMatchObject({ value: 0, decided: 1 });
     expect(asked.filter(({ purpose }) => purpose === 'prove')[1]!.prompt).toContain('Not allowed in a proof: sorry');
   });
 
@@ -102,15 +105,43 @@ describe('checking a text with the real Lean', { concurrent: true, timeout: 60_0
     });
     const report = await checkText({ claude, lean: localRunner }, 'Rain.');
     expect(report.steps[0]!.outcome).toMatchObject({ verdict: 'undecided' });
-    expect(report.score).toBeNull();
     expect(asked.filter(({ purpose }) => purpose === 'prove')).toHaveLength(3);
   });
 
   it('shows a missing premise that Lean confirms', async ({ expect }) => {
-    const missing = { text: 'Whatever thinks exists.', formula: '∀ x, Thinks x → Real x', proof: 'grind' };
+    const missing = { text: 'Whatever thinks exists.', formula: '∀ x, Thinks x → Real x', proof: 'grind', sentence: 2 };
+    const { claude } = scriptedClaude(descartesAnswers(missing));
+    const report = await checkText({ claude, lean: localRunner }, 'I think, therefore I am. Only what exists can think.');
+    expect(report.steps[0]!.outcome).toMatchObject({ verdict: 'invalid', missingPremise: 'Whatever thinks exists.', missingPremiseNote: { ...note, sentence: 2 } });
+    expect(labelOf(report.steps[0]!)).toBe('Missing premise');
+  });
+
+  it('tells a premise that readers will grant from one that needs an argument', async ({ expect }) => {
+    const missing = { text: 'Whatever thinks exists.', formula: '∀ x, Thinks x → Real x', proof: 'grind', obvious: false };
     const { claude } = scriptedClaude(descartesAnswers(missing));
     const report = await checkText({ claude, lean: localRunner }, 'I think, therefore I am.');
-    expect(report.steps[0]!.outcome).toMatchObject({ verdict: 'invalid', missingPremise: 'Whatever thinks exists.' });
+    expect(labelOf(report.steps[0]!)).toBe('Missing argument');
+  });
+
+  it('gives Claude a second chance to find a missing premise that works', async ({ expect }) => {
+    const { claude, asked } = scriptedClaude(
+      descartesAnswers(
+        { text: 'I exist.', formula: 'Real me', proof: 'grind', sentence: 9 },
+        { text: 'Whatever thinks exists.', formula: '∀ x, Thinks x → Real x', proof: 'grind', sentence: 9 },
+      ),
+    );
+    const report = await checkText({ claude, lean: localRunner }, 'I think, therefore I am.');
+    expect(report.steps[0]!.outcome).toMatchObject({ missingPremise: 'Whatever thinks exists.', missingPremiseNote: { sentence: null } });
+    expect(asked.filter(({ purpose }) => purpose === 'repair')[1]!.prompt).toContain('all by itself');
+  });
+
+  it('does not accept a translation that loses "can" from the conclusion', async ({ expect }) => {
+    const possible = step(['It rains.'], 'It can rain.', { conclusion: { text: 'It can rain.', sentence: 1, level: 'possible in practice' } });
+    const lost = { vocabulary: [...rain.vocabulary, { name: 'CanRain', type: 'Prop', meaning: 'it can rain' }], premises: ['Rains'], conclusion: 'CanRain' };
+    const { claude, asked } = scriptedClaude({ ...reading, analyse: one(possible), translate: [lost, { ...rain, premises: ['Rains'], conclusion: 'Can Rains' }] });
+    const report = await checkText({ claude, lean: localRunner }, 'Rain.');
+    expect(report.steps[0]!.outcome).toMatchObject({ verdict: 'valid' });
+    expect(asked.filter(({ purpose }) => purpose === 'translate')[1]!.prompt).toContain('only claims that something is possible in practice');
   });
 
   it.for([
@@ -131,7 +162,6 @@ describe('checking a text with the real Lean', { concurrent: true, timeout: 60_0
     });
     const report = await checkText({ claude, lean: localRunner }, 'Rain.');
     expect(report.steps[0]!.outcome).toMatchObject({ verdict: 'contradictory premises' });
-    expect(report.score).toMatchObject({ value: 0, decided: 1 });
   });
 
   it('accepts a harder contradiction that Claude finds and Lean confirms', async ({ expect }) => {
@@ -166,11 +196,11 @@ describe('without Lean', () => {
     throw new Error('Lean should not have been started');
   };
 
-  it('does not judge a non-deductive step', async () => {
-    const { claude } = scriptedClaude({ analyse: one(step(['The sun rose every day.'], 'It rises tomorrow.', { kind: 'induction' })) });
+  it('weighs a non-deductive step without giving a verdict', async () => {
+    const { claude } = scriptedClaude({ weigh: [{ assessments: [{ id: 'S1', ...assessment }] }], analyse: one(step(['The sun rose every day.'], 'It rises tomorrow.', { kind: 'induction' })) });
     const report = await checkText({ claude, lean }, 'The sun.');
-    expect(report.steps[0]!.outcome).toBeNull();
-    expect(report.score).toBeNull();
+    expect(report.steps[0]).toMatchObject({ outcome: null, assessment, pending: false });
+    expect(supportOf(report.steps[0]!, report.steps)).toBe('weighed');
   });
 
   it('refuses empty and oversized texts before asking Claude', async () => {
@@ -201,7 +231,9 @@ describe('without Lean', () => {
     };
     const progress: boolean[][] = [];
     const report = await checkText({ claude: limited, lean }, 'Text.', (partial) => progress.push(partial.steps.map(({ pending }) => pending)));
-    expect(progress).toEqual([[true, false], [false, false]]);
+    expect(progress[0]).toEqual([true, true]);
+    expect(progress.at(-1)).toEqual([false, false]);
+    expect(report.steps[1]).toMatchObject({ outcome: null, assessment: null });
     expect(report.steps[0]!.outcome).toMatchObject({ verdict: 'undecided', explanation: expect.stringContaining('cost limit') });
     expect(report.steps).toHaveLength(2);
   });
@@ -215,26 +247,34 @@ describe('without Lean', () => {
   });
 });
 
-describe('score and support', () => {
-  const checked = (id: string, verdict: Verdict | null, ...uses: string[]) => ({
+describe('counts and support', () => {
+  const isStrength = (result: Verdict | Assessment['strength']) => result === 'strong' || result === 'fair' || result === 'weak';
+  const checked = (id: string, result: Verdict | Assessment['strength'], ...uses: string[]) => ({
     id,
-    kind: verdict ? ('deductive' as const) : ('analogy' as const),
-    premises: uses.map((fromStep) => ({ text: '', sentence: null, fromStep })),
-    conclusion: { text: '', sentence: null },
-    outcome: verdict && ({ verdict } as Outcome),
+    kind: isStrength(result) ? ('analogy' as const) : ('deductive' as const),
+    premises: uses.map((fromStep) => ({ text: '', sentence: null, fromStep, level: 'actual' as const })),
+    conclusion: { text: '', sentence: null, level: 'actual' as const },
+    outcome: isStrength(result) ? null : ({ verdict: result } as Outcome),
+    assessment: isStrength(result) ? ({ strength: result } as Assessment) : null,
     pending: false,
   });
 
-  it('matches the example in the design: 6 valid, 3 invalid and 1 undecided is 67%', () => {
-    const verdicts: Verdict[] = [...Array(6).fill('valid'), ...Array(3).fill('invalid'), 'undecided'];
-    const score = validityScore(verdicts.map((verdict, index) => checked(`S${index}`, verdict)));
-    expect(score).toMatchObject({ valid: 6, decided: 9, undecided: 1 });
-    expect(Math.round(score!.value * 100)).toBe(67);
+  it('counts the results in a fixed order, and keeps verdicts apart from opinions', () => {
+    const steps = markFailedSupport([checked('S1', 'weak'), checked('S2', 'invalid'), checked('S3', 'valid'), checked('S4', 'valid'), checked('S5', 'strong'), { ...checked('S6', 'valid'), pending: true }]);
+    expect(countsOf(steps).map(({ by, count, label }) => `${by}: ${count} ${label}`)).toEqual(['Lean: 2 valid', 'Lean: 1 invalid', 'Claude: 1 strong', 'Claude: 1 weak']);
+    expect(countsText({ steps })).toBe('checked by Lean: 2 valid, 1 invalid; weighed by Claude: 1 strong, 1 weak');
+    expect(countsText({ steps: [] })).toBe('no argument found');
   });
 
   it('marks steps that rest on a failed step, also indirectly', () => {
     const steps = [checked('S1', 'invalid'), checked('S2', 'valid', 'S1'), checked('S3', 'valid', 'S2'), checked('S4', 'valid'), checked('S5', 'valid', 'S4')];
     expect(markFailedSupport(steps).map(({ restsOnFailedStep }) => restsOnFailedStep)).toEqual([false, true, true, false, false]);
+  });
+
+  it('does not blame a step for resting on one that can only be weighed, unless that one is weak', () => {
+    const steps = markFailedSupport([checked('S1', 'fair'), checked('S2', 'valid', 'S1'), checked('S3', 'weak'), checked('S4', 'valid', 'S3'), checked('S5', 'valid')]);
+    expect(steps.map(({ restsOnFailedStep }) => restsOnFailedStep)).toEqual([false, false, false, true, false]);
+    expect(steps.map((step) => supportOf(step, steps))).toEqual(['weighed', 'weighed', 'failed', 'failed', 'proven']);
   });
 
   it('survives steps that refer to each other or to nothing', () => {

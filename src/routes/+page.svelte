@@ -17,31 +17,66 @@
   ];
   const texts = import.meta.glob<string>('/examples/*.txt', { query: '?raw', import: 'default', eager: true });
 
-  // Measured on short texts and one of 177 words. Good enough to tell cents from dollars.
-  const DOLLARS_PER_WORD = 0.0014;
+  // Fits the measured cost of the example texts and of an essay of 2,269 words ($1.15 to $1.27).
+  const DOLLARS_PER_TEXT = 0.05;
+  const DOLLARS_PER_WORD = 0.0005;
 
   let text = $state('');
-  let maxDollars = $state(1);
+  let maxDollars = $state(3);
   let address = $state('');
   let fetching = $state(false);
   let pageProblem = $state<string | null>(null);
+  /** The page that apodeix could not get. What the reader pastes next is probably a copy of it. */
+  let openInBrowser = $state<string | null>(null);
   const check = new RunningCheck();
   onDestroy(() => check.stop());
 
   const words = $derived(text.split(/\s+/).filter(Boolean).length);
-  const estimate = $derived(Math.max(0.05, words * DOLLARS_PER_WORD));
+  const estimate = $derived(DOLLARS_PER_TEXT + words * DOLLARS_PER_WORD);
+
+  async function askForText(page: { address: string } | { html: string }): Promise<{ text?: string; message?: string; openInBrowser?: string | null }> {
+    const response = await fetch('/api/page', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(page),
+    });
+    return response.json();
+  }
+
+  /** Keeps only the article when a whole page is pasted. Any other paste is left to the browser. */
+  async function pastePage(event: ClipboardEvent) {
+    const html = event.clipboardData?.getData('text/html');
+    if (!openInBrowser || !html) return;
+    event.preventDefault();
+    const plain = event.clipboardData!.getData('text/plain');
+    fetching = true;
+    try {
+      text = (await askForText({ html: withoutLayout(html) })).text || plain;
+    } catch {
+      text = plain;
+    } finally {
+      fetching = false;
+      pageProblem = null;
+      openInBrowser = null;
+    }
+  }
+
+  /** Browsers add the style of every element to a copied page, which makes it many times larger. */
+  function withoutLayout(html: string): string {
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    for (const element of page.querySelectorAll('script, style, svg, img, picture, iframe')) element.remove();
+    for (const element of page.querySelectorAll('[style]')) element.removeAttribute('style');
+    return page.documentElement.outerHTML;
+  }
 
   async function getPage(event: SubmitEvent) {
     event.preventDefault();
     fetching = true;
     pageProblem = null;
+    openInBrowser = null;
     try {
-      const response = await fetch('/api/page', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ address }),
-      });
-      const answer: { text?: string; message?: string } = await response.json();
+      const answer = await askForText({ address });
+      openInBrowser = answer.openInBrowser ?? null;
       if (answer.text === undefined) throw new Error(answer.message);
       text = answer.text;
     } catch (error) {
@@ -72,11 +107,18 @@
         <label for="address">Web page</label>
         <input id="address" bind:value={address} disabled={check.running || fetching} required inputmode="url" autocomplete="off" spellcheck="false" placeholder="Address of an article, to get its text" />
         <button class="button" disabled={check.running || fetching}>{fetching ? 'Getting text…' : 'Get text'}</button>
-        {#if pageProblem}<p class="problem" role="alert">{pageProblem}</p>{/if}
+        {#if pageProblem}
+          <div role="alert">
+            <p class="problem">{pageProblem}</p>
+            {#if openInBrowser}
+              <p><a href={openInBrowser} target="_blank" rel="noreferrer">Open the page in your browser</a>, copy all of it (Ctrl+A, Ctrl+C) and paste it below. Only the article is kept.</p>
+            {/if}
+          </div>
+        {/if}
       </form>
       <form onsubmit={submit}>
         <label for="text">Text to check</label>
-        <textarea id="text" bind:value={text} disabled={check.running || fetching} placeholder="Paste an argument in English. An empty line starts a new paragraph."></textarea>
+        <textarea id="text" bind:value={text} onpaste={pastePage} disabled={check.running || fetching} placeholder="Paste an argument in English. An empty line starts a new paragraph."></textarea>
         <p class="examples">
           Or try:
           {#each EXAMPLES as { name, file } (file)}
@@ -109,10 +151,10 @@
         <section>
           <h2>Earlier reports</h2>
           <ul>
-            {#each data.saved as { id, start, score, createdAt } (id)}
+            {#each data.saved as { id, start, result, createdAt } (id)}
               <li>
                 <a href="/report/{id}">{start}</a>
-                <span>{score ? `${score.valid} of ${score.decided} valid` : 'no score'}, {new Date(createdAt).toLocaleDateString('en', { day: 'numeric', month: 'short' })}</span>
+                <span>{new Date(createdAt).toLocaleDateString('en', { day: 'numeric', month: 'short' })}, {result}</span>
               </li>
             {/each}
           </ul>
@@ -140,7 +182,7 @@
   }
 
   .page label,
-  .page p {
+  .page div {
     grid-column: 1 / -1;
   }
 

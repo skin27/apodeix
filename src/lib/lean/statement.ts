@@ -14,6 +14,7 @@ interface ParsedStatement {
   premises: Expression[];
   conclusion: Expression;
   necessity: boolean;
+  practice: boolean;
   obligation: boolean;
 }
 
@@ -29,9 +30,15 @@ function parse({ vocabulary, premises, conclusion }: Statement): ParsedStatement
   return {
     premises: parsed.slice(0, -1),
     conclusion: parsed.at(-1)!,
-    necessity: parsed.some((formula) => usesSymbol(formula, ['□', '◇'])),
+    necessity: parsed.some((formula) => usesSymbol(formula, ['□', '◇', 'Can'])),
+    practice: parsed.some((formula) => usesSymbol(formula, ['Can'])),
     obligation: parsed.some((formula) => usesSymbol(formula, ['Ought', 'May'])),
   };
+}
+
+/** Whether the conclusion says that something is possible or permitted, and not that it is so. */
+export function concludesPossibility(statement: Statement): boolean {
+  return usesSymbol(parse(statement).conclusion, ['◇', 'Can', 'May']);
 }
 
 export function logicOf(statement: Statement): string {
@@ -62,20 +69,23 @@ export function assertSafeProof(proof: string): void {
 const POSSIBLE_WORLDS = `
     (Access : World → World → Prop) (_ : ∀ w, Access w w) (_ : ∀ w v, Access w v → Access v w)
     (_ : ∀ w v u, Access w v → Access v u → Access w u)`;
+/** What is actual is possible in practice, and what is possible in practice is possible in principle. Not the other way round. */
+const FEASIBLE_WORLDS = `
+    (Feasible : World → World → Prop) (_ : ∀ w, Feasible w w) (_ : ∀ w v, Feasible w v → Access w v)`;
 /** From every world some world is ideal, so obligations never conflict. Nothing says that an ideal world is possible. */
 const IDEAL_WORLDS = `
     (Ideal : World → World → Prop) (_ : ∀ w, ∃ v, Ideal w v)`;
 
 /** The definition the proof has to be about, without any proof. */
 export function renderDefinition(statement: Statement, claim: Claim): string {
-  const { premises, conclusion, necessity, obligation } = parse(statement);
+  const { premises, conclusion, necessity, practice, obligation } = parse(statement);
   const worlds = necessity || obligation;
   const formulas = worlds
     ? [...premises, conclusion].map((formula) => renderInWorld(formula, 'here'))
     : [...statement.premises, statement.conclusion].map((formula) => `(${formula.trim()})`);
   if (claim === 'contradictory') formulas[formulas.length - 1] = 'False';
 
-  const setting = worlds ? ` (World : Type) (here : World)${necessity ? POSSIBLE_WORLDS : ''}${obligation ? IDEAL_WORLDS : ''}\n   ` : '';
+  const setting = worlds ? ` (World : Type) (here : World)${necessity ? POSSIBLE_WORLDS : ''}${practice ? FEASIBLE_WORLDS : ''}${obligation ? IDEAL_WORLDS : ''}\n   ` : '';
   const vocabulary = statement.vocabulary.map(({ name, type }) => ` (${name} : ${worlds ? typeInWorlds(type) : type})`).join('');
   return `def Step : Prop :=\n  ∀ (Entity : Type) [Nonempty Entity]${setting}${vocabulary},\n    ${formulas.join(' →\n    ')}\n`;
 }

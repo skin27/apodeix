@@ -6,19 +6,23 @@ import { claudeCodeSend } from './lib/claude/claudeCode.ts';
 import { createClaude } from './lib/claude/client.ts';
 import { dockerRunner } from './lib/lean/runner.ts';
 import { checkText, mapLimited } from './lib/pipeline.ts';
-import type { Outcome, Report } from './lib/report.ts';
+import { labelOf, type Outcome, type Report } from './lib/report.ts';
 
 const main = ({ steps, mainConclusion }: Report): Outcome | null | undefined => steps.find(({ id }) => id === mainConclusion?.stepId)?.outcome;
 
+const allValid = ({ steps }: Report): boolean => steps.length > 0 && steps.every(({ outcome }) => outcome?.verdict === 'valid');
+
 const EXPECTED: Record<string, (report: Report) => boolean | undefined> = {
-  socrates: (report) => report.score?.value === 1,
-  penguins: (report) => report.score?.value === 1 && report.steps.some(({ premises }) => premises.some(({ text }) => /all birds/i.test(text))),
+  socrates: allValid,
+  penguins: (report) => allValid(report) && report.steps.some(({ premises }) => premises.some(({ text }) => /all birds/i.test(text))),
   rain: (report) => main(report)?.verdict === 'invalid' && !main(report)?.missingPremise,
   descartes: (report) => main(report)?.verdict === 'invalid' && /think/i.test(main(report)?.missingPremise ?? ''),
   sandwich: (report) => main(report)?.verdict === 'invalid' && /equivocation/i.test(main(report)?.fallacy ?? ''),
   ought: (report) => main(report)?.verdict === 'valid' && main(report)?.logic?.includes('obligation'),
   barber: (report) => report.steps.some(({ outcome }) => outcome?.verdict === 'contradictory premises'),
-  freud: ({ steps }) => steps.filter(({ kind }) => kind !== 'deductive').length > steps.length / 2,
+  chess: (report) => main(report)?.verdict === 'valid' && main(report)?.logic?.includes('possibility'),
+  acorn: (report) => main(report)?.verdict === 'invalid' && /can/i.test(main(report)?.fallacy ?? ''),
+  freud: ({ steps }) => steps.filter(({ assessment }) => assessment).length > steps.length / 2,
 };
 
 const { values, positionals } = parseArgs({
@@ -40,7 +44,8 @@ const passed = await mapLimited(runs, 3, async ({ name, round }) => {
     await writeFile(`reports/${name}-${round}.json`, JSON.stringify(report, null, 2));
     ok = Boolean(EXPECTED[name]!(report));
     result = report.steps
-      .map(({ id, kind, outcome }) => `${id} ${[outcome?.verdict ?? kind, outcome?.fallacy, outcome?.missingPremise && `missing: ${outcome.missingPremise}`, outcome?.uncertainTranslation && 'uncertain'].filter(Boolean).join(', ')}`)
+      .map((step) => ({ ...step, label: labelOf(step).toLowerCase() }))
+      .map(({ id, label, outcome }) => `${id} ${[label, outcome?.fallacy, outcome?.missingPremise && `missing: ${outcome.missingPremise}`, outcome?.uncertainTranslation && 'uncertain'].filter(Boolean).join(', ')}`)
       .join(' | ');
   } catch (error) {
     result = String(error);

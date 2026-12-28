@@ -1,6 +1,6 @@
 /**
  * The small logical language in which Claude writes premises and conclusions. It is Lean's own notation for
- * predicate logic, plus □ (necessarily), ◇ (possibly), Ought and May. Formulas come from a language model that
+ * predicate logic, plus □ (necessarily), ◇ (possible in principle), Can (possible in practice), Ought and May. Formulas come from a language model that
  * read text from anywhere, so whatever does not parse as plain logic is refused before Lean sees it.
  */
 export type Expression =
@@ -14,11 +14,11 @@ export class UnsafeLeanError extends Error {}
 const TOKEN = /\s*(?:([\p{L}_][\p{L}\p{N}_']*)|([∀∃¬∧∨→↔=≠(),:□◇]))/uy;
 const INFIX: Record<string, number> = { '↔': 20, '→': 25, '∨': 30, '∧': 35, '=': 50, '≠': 50 };
 const RIGHT_ASSOCIATIVE = new Set(['→', '∨', '∧']);
-const PREFIX = new Set(['¬', '□', '◇', 'Ought', 'May']);
+const PREFIX = new Set(['¬', '□', '◇', 'Can', 'Ought', 'May']);
 const PREFIX_STRENGTH = 40;
 
 /** Names with a meaning of their own, in this language or in the Lean code around a formula. */
-const RESERVED = /^(?:Entity|Prop|Type|World|Access|Ideal|here|w\d+|Ought|May|True|False|sorry|Step|verdict)$/;
+const RESERVED = /^(?:Entity|Prop|Type|World|Access|Feasible|Ideal|here|w\d+|Can|Ought|May|True|False|sorry|Step|verdict)$/;
 
 export function assertName(name: string): void {
   if (!/^[\p{L}][\p{L}\p{N}_']*$/u.test(name) || RESERVED.test(name)) throw new UnsafeLeanError(`Name not allowed: ${name}`);
@@ -186,10 +186,16 @@ export function typeInWorlds(type: string): string {
   return type.replaceAll('Prop', 'World → Prop');
 }
 
-/**
- * Writes out a formula as what it says about one world. Necessity is about all worlds that are possible from there,
- * and obligation about all worlds that are ideal from there.
- */
+/** The worlds each symbol is about, and whether it is about all of them or at least one. */
+const WORLDS: Record<string, { relation: string; all: boolean }> = {
+  '□': { relation: 'Access', all: true },
+  '◇': { relation: 'Access', all: false },
+  Can: { relation: 'Feasible', all: false },
+  Ought: { relation: 'Ideal', all: true },
+  May: { relation: 'Ideal', all: false },
+};
+
+/** Writes out a formula as what it says about one world. */
 export function renderInWorld(expression: Expression, world: string, depth = 1): string {
   switch (expression.kind) {
     case 'quantifier': {
@@ -200,8 +206,8 @@ export function renderInWorld(expression: Expression, world: string, depth = 1):
       if (expression.symbol === '¬') return `(¬ ${renderInWorld(expression.body, world, depth)})`;
       const other = `w${depth}`;
       const body = renderInWorld(expression.body, other, depth + 1);
-      const relation = expression.symbol === '□' || expression.symbol === '◇' ? 'Access' : 'Ideal';
-      return expression.symbol === '□' || expression.symbol === 'Ought'
+      const { relation, all } = WORLDS[expression.symbol]!;
+      return all
         ? `(∀ ${other}, ${relation} ${world} ${other} → ${body})`
         : `(∃ ${other}, ${relation} ${world} ${other} ∧ ${body})`;
     }
@@ -216,7 +222,7 @@ export function renderInWorld(expression: Expression, world: string, depth = 1):
 }
 
 function renderTerm(expression: Expression): string {
-  if (expression.kind !== 'apply') throw new UnsafeLeanError('With □, ◇, Ought or May, a name can only be applied to names, not to whole formulas');
+  if (expression.kind !== 'apply') throw new UnsafeLeanError('With □, ◇, Can, Ought or May, a name can only be applied to names, not to whole formulas');
   if (expression.args.length === 0) return expression.head;
   return `(${[expression.head, ...expression.args.map(renderTerm)].join(' ')})`;
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export interface Question<Schema extends z.ZodType> {
-  purpose: 'analyse' | 'translate' | 'read back' | 'compare' | 'prove' | 'repair';
+  purpose: 'analyse' | 'weigh' | 'translate' | 'read back' | 'compare' | 'prove' | 'repair';
   effort: 'low' | 'medium' | 'high';
   system: string;
   prompt: string;

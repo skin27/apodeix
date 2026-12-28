@@ -1,13 +1,14 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { labelOf, toneOf, type CheckedStep, type Report } from './report.ts';
+  import { mainFinding } from './export.ts';
+  import { countsOf, labelOf, toneOf, type CheckedStep, type Report } from './report.ts';
   import StepNote from './StepNote.svelte';
 
   interface Props {
     report: Report;
     /** Shown above the text. */
     actions: Snippet;
-    /** Shown below the score, for example how long the check took. */
+    /** Shown below the counts, for example how long the check took. */
     details: Snippet;
   }
   let { report, actions, details }: Props = $props();
@@ -36,8 +37,15 @@
 
   const pending = $derived(report.steps.filter((step) => step.pending).length);
   const contradictions = $derived(report.steps.filter(({ outcome }) => outcome?.verdict === 'contradictory premises').length);
-  const main = $derived(report.steps.find(({ id }) => id === report.mainConclusion?.stepId));
-  const counts = $derived(Object.entries(Object.groupBy(report.steps, labelOf)).map(([label, steps]) => ({ label, steps: steps ?? [] })));
+  const main = $derived(mainFinding(report));
+  const counts = $derived(countsOf(report.steps));
+  const groups = $derived(
+    [
+      { title: 'Checked by Lean', counts: counts.filter(({ by }) => by === 'Lean') },
+      { title: 'Weighed by Claude', counts: counts.filter(({ by }) => by === 'Claude') },
+      { title: 'Other steps', counts: counts.filter(({ by }) => by === 'nobody') },
+    ].filter((group) => group.counts.length > 0),
+  );
 
   /** The paragraph of the conclusion, or of a premise when the conclusion is not said anywhere. */
   function paragraphOf({ conclusion, premises }: CheckedStep): number {
@@ -64,30 +72,22 @@
       <p class="finding contradiction"><strong>This text contradicts itself.</strong> The premises of {contradictions === 1 ? 'one step' : `${contradictions} steps`} cannot all be true together.</p>
     {/if}
     {#if pending > 0}
-      <p class="score" role="status">Checking {pending} of {report.steps.length} {report.steps.length === 1 ? 'step' : 'steps'}…</p>
-    {:else if report.score}
-      <p class="score">
-        <strong>{Math.round(report.score.value * 100)}%</strong>
-        <span><b>{report.score.valid} of {report.score.decided}</b> {report.score.decided === 1 ? 'judged step is' : 'judged steps are'} valid</span>
-      </p>
-    {:else}
-      <p class="score"><span><b>No validity score.</b> {report.steps.length === 0 ? 'No argument was found in this text.' : 'No step in this text could be judged as valid or invalid.'}</span></p>
+      <p class="lead" role="status">Checking {pending} of {report.steps.length} {report.steps.length === 1 ? 'step' : 'steps'}…</p>
+    {:else if report.steps.length === 0}
+      <p class="lead">No argument was found in this text.</p>
     {/if}
-    {#if main && report.mainConclusion}
-      <p>
-        <strong>Main conclusion:</strong> “{main.conclusion.text}”
-        {#if report.mainConclusion.supported}It follows, all the way down.
-        {:else if !main.outcome}It rests on {labelOf(main).toLowerCase()}, which cannot be judged as valid or invalid.
-        {:else if main.outcome.verdict === 'valid'}The last step is valid, but it rests on a step that failed.
-        {:else}The text does not show that it follows.{/if}
-      </p>
-    {/if}
-    {#if counts.length > 0}
-      <ul class="counts">
-        {#each counts as { label, steps } (label)}
-          <li class={toneOf(steps[0]!)}>{steps.length} {label.toLowerCase()}</li>
-        {/each}
-      </ul>
+    {#each groups as { title, counts } (title)}
+      <div>
+        <h3>{title}</h3>
+        <ul class="counts">
+          {#each counts as { label, count, tone } (label)}
+            <li class={tone}><strong>{count}</strong> {label}</li>
+          {/each}
+        </ul>
+      </div>
+    {/each}
+    {#if main}
+      <p><strong>Main conclusion:</strong> “{main.conclusion}” {main.finding}</p>
     {/if}
     <p class="small">Valid means that the conclusion follows from what the text assumes. It says nothing about whether those assumptions are true.</p>
     <div class="small">{@render details()}</div>
@@ -106,7 +106,7 @@
     </p>
     <div class="notes">
       {#each paragraph.steps as step (step.id)}
-        <StepNote {step} selected={selected === step.id} onselect={() => select(step.id)} />
+        <StepNote {step} sentences={report.sentences} selected={selected === step.id} onselect={() => select(step.id)} />
       {/each}
     </div>
   </div>
@@ -135,17 +135,15 @@
     background: var(--surface);
   }
 
-  .score {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.25rem 0.9rem;
+  .lead {
     font-size: 1.25rem;
   }
 
-  .score strong {
-    font: 600 2.75rem/1 var(--serif);
-    font-variant-numeric: tabular-nums;
+  h3 {
+    margin: 0 0 0.2rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 400;
   }
 
   .finding {
@@ -160,21 +158,18 @@
   .counts {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem 1.25rem;
+    align-items: baseline;
+    gap: 0.25rem 1.5rem;
     margin: 0;
     padding: 0;
     list-style: none;
-    font-size: 0.9rem;
   }
 
-  .counts li::before {
-    content: '';
-    display: inline-block;
-    width: 0.65rem;
-    height: 0.65rem;
-    margin-right: 0.4rem;
-    border-radius: 2px;
-    background: var(--tone);
+  .counts strong {
+    margin-right: 0.15rem;
+    color: var(--tone);
+    font: 600 2rem/1.1 var(--serif);
+    font-variant-numeric: lining-nums tabular-nums;
   }
 
   .small {

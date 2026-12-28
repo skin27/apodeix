@@ -1,6 +1,6 @@
 # apodeix
 
-Checks whether the conclusions in a philosophical text follow from what the text assumes. Claude finds the arguments and translates them into Lean; only Lean decides whether a step is valid. It judges reasoning, never facts.
+Checks whether the conclusions in a philosophical text follow from what the text assumes. Claude finds the arguments and translates them into Lean; only Lean decides whether a step is valid. Analogies, inductions and explanations can't be proven, so Claude weighs those, marked as its opinion. It judges reasoning, never facts.
 
 You paste a text in a small web app that runs on your own computer. The [design](docs/design.md) says what it does and does not do. The words it uses are explained in the [glossary](GLOSSARY.md).
 
@@ -25,7 +25,7 @@ For Claude, choose one:
 npm start
 ```
 
-Then open http://localhost:3000. It only answers on this computer. Paste a text, or give the address of a web page to get its article into the text box. Most articles are longer than the limit of 3,000 words, so keep the part you want to check. A short text takes about half a minute, a page a few minutes. Reports are saved in `reports/saved`; delete a file there to forget a text. A check stops asking Claude at the cost limit you set and shows what it found until then.
+Then open http://localhost:3000. It only answers on this computer. Paste a text, or give the address of a web page to get its article into the text box. Some sites, such as Medium, refuse programs; then copy the whole page in your browser and paste it, and only the article is kept. Most articles are longer than the limit of 3,000 words, so keep the part you want to check. A short text takes about half a minute, an essay of 2,000 words about six minutes. A report can be copied or downloaded as a readable report, or as a formal report with the logic and Lean proofs, for example to give to an AI. Reports are saved in `reports/saved`; delete a file there to forget a text. A check stops asking Claude at the cost limit you set and shows what it found until then.
 
 The same check without the app: `npm run check -- examples/socrates.txt`. Run it without a file name to see its options.
 
@@ -39,6 +39,6 @@ Checking a Lean file can run code, and that code is written by a language model 
 
 `npm test` uses the Lean on your computer (version 4.37.1, installed with elan) and never calls Claude.
 
-`npm run accept` checks all texts in `examples/` with the real Claude and compares the results with what the [design](docs/design.md) expects. One round costs about $0.40. It takes `--rounds 3` and `--claude-code`.
+`npm run accept` checks all texts in `examples/` with the real Claude and compares the results with what the [design](docs/design.md) expects. One round costs about $0.70. It takes `--rounds 3` and `--claude-code`.
 
 The Freud text comes from *Dream Psychology*, translated by M. D. Eder, from [Project Gutenberg](https://www.gutenberg.org/ebooks/15489).

@@ -5,12 +5,15 @@ export const MAX_WORDS = 3000;
 
 export type StepKind = 'deductive' | 'analogy' | 'induction' | 'best explanation';
 
+/** How much a statement claims. Each level includes the ones after it: what is actual is also possible. */
+export type Level = 'actual' | 'possible in practice' | 'possible in principle';
+
 export interface SourceStep {
   id: string;
   kind: StepKind;
   /** `fromStep` names the earlier step whose conclusion is used here, `sentence` the numbered source sentence. */
-  premises: { text: string; sentence: number | null; fromStep: string | null }[];
-  conclusion: { text: string; sentence: number | null };
+  premises: { text: string; sentence: number | null; fromStep: string | null; level: Level }[];
+  conclusion: { text: string; sentence: number | null; level: Level };
 }
 
 export type Verdict = 'valid' | 'invalid' | 'undecided' | 'contradictory premises';
@@ -26,8 +29,19 @@ export interface Outcome {
   /** Why the reading does not match the source, or null when it does. */
   uncertainTranslation: string | null;
   missingPremise: string | null;
+  /** Claude's opinion on the missing premise, with the sentence in which the text itself says it. */
+  missingPremiseNote: { sentence: number | null; obvious: boolean; why: string; /** Absent in older reports. */ formula?: string } | null;
   fallacy: string | null;
   lean: string | null;
+}
+
+/** What Claude thinks of a non-deductive step. An opinion, never a verdict. */
+export interface Assessment {
+  strength: 'strong' | 'fair' | 'weak';
+  assumption: string;
+  support: string;
+  objection: string;
+  improvement: string;
 }
 
 export interface CheckedStep extends SourceStep {
@@ -35,6 +49,8 @@ export interface CheckedStep extends SourceStep {
   pending: boolean;
   /** Null for a non-deductive step, which cannot be valid or invalid, and while pending. */
   outcome: Outcome | null;
+  /** Null for a deductive step, while pending, and when Claude gave no answer. */
+  assessment: Assessment | null;
   restsOnFailedStep: boolean;
 }
 
@@ -47,49 +63,56 @@ export interface Sentence {
 export interface Report {
   sentences: Sentence[];
   steps: CheckedStep[];
-  mainConclusion: { stepId: string; supported: boolean } | null;
-  score: Score | null;
+  mainConclusion: { stepId: string } | null;
   costInDollars: number;
 }
 
-export interface Score {
-  /** Between 0 and 1. */
-  value: number;
-  valid: number;
-  decided: number;
-  undecided: number;
+type Checked = Pick<CheckedStep, 'id' | 'premises' | 'outcome' | 'assessment' | 'pending'>;
+
+/** The steps whose conclusions a step uses, directly or through other steps. */
+function sourcesOf<Step extends Checked>(step: Step, steps: Step[]): Step[] {
+  const found = new Set([step]);
+  for (const { premises } of found) {
+    for (const { fromStep } of premises) {
+      const source = steps.find(({ id }) => id === fromStep);
+      if (source) found.add(source);
+    }
+  }
+  found.delete(step);
+  return [...found];
 }
 
-/** Null when no deductive step was decided, because there is nothing to take a share of. */
-export function validityScore(steps: Pick<CheckedStep, 'outcome'>[]): Score | null {
-  const verdicts = steps.flatMap(({ outcome }) => (outcome ? [outcome.verdict] : []));
-  const undecided = verdicts.filter((verdict) => verdict === 'undecided').length;
-  const decided = verdicts.length - undecided;
-  if (decided === 0) return null;
-  const valid = verdicts.filter((verdict) => verdict === 'valid').length;
-  return { value: valid / decided, valid, decided, undecided };
+/** Not valid, or weighed as weak. A step that can only be weighed has not failed because of that. */
+function hasFailed({ outcome, assessment, pending }: Checked): boolean {
+  return !pending && (outcome ? outcome.verdict !== 'valid' : assessment?.strength === 'weak');
 }
 
-/** Marks every step that uses, directly or through other steps, a conclusion that did not turn out valid. */
 export function markFailedSupport(steps: Omit<CheckedStep, 'restsOnFailedStep'>[]): CheckedStep[] {
-  const byId = new Map(steps.map((step) => [step.id, step]));
-  const restsOnFailed = (id: string, seen: Set<string>): boolean =>
-    byId.get(id)!.premises.some(({ fromStep }) => {
-      const source = fromStep === null ? undefined : byId.get(fromStep);
-      if (!source || source.pending || seen.has(source.id)) return false;
-      return source.outcome?.verdict !== 'valid' || restsOnFailed(source.id, new Set([...seen, source.id]));
-    });
-  return steps.map((step) => ({ ...step, restsOnFailedStep: restsOnFailed(step.id, new Set([step.id])) }));
+  return steps.map((step) => ({ ...step, restsOnFailedStep: sourcesOf(step, steps).some(hasFailed) }));
+}
+
+/** Whether a conclusion holds up all the way down, and if so, whether that is proven or partly a matter of weighing. */
+export function supportOf(step: CheckedStep, steps: CheckedStep[]): 'proven' | 'weighed' | 'failed' {
+  if (step.restsOnFailedStep || hasFailed(step)) return 'failed';
+  return [step, ...sourcesOf(step, steps)].every(({ outcome }) => outcome) ? 'proven' : 'weighed';
 }
 
 /** What the server tells the page while it checks a text, one per line. */
 export type CheckEvent = { type: 'progress'; report: Report } | { type: 'saved'; id: string } | { type: 'failed'; message: string };
 
+/** Whether the missing premise is too much to be taken for granted. */
+export function needsArgument({ missingPremiseNote }: Outcome): boolean {
+  return missingPremiseNote?.obvious === false;
+}
+
 /** How a step turned out, in the words the reader sees. */
-export function labelOf({ kind, outcome, pending }: CheckedStep): string {
+export function labelOf({ kind, outcome, assessment, pending }: CheckedStep): string {
   if (pending) return 'Checking';
-  if (!outcome) return { analogy: 'Analogy', induction: 'Induction', 'best explanation': 'Best explanation', deductive: 'Undecided' }[kind];
-  if (outcome.missingPremise) return 'Missing premise';
+  if (!outcome) {
+    const name = { analogy: 'Analogy', induction: 'Induction', 'best explanation': 'Best explanation', deductive: 'Undecided' }[kind];
+    return assessment ? `${name}: ${assessment.strength}` : name;
+  }
+  if (outcome.missingPremise) return needsArgument(outcome) ? 'Missing argument' : 'Missing premise';
   return { valid: 'Valid', invalid: 'Invalid', undecided: 'Undecided', 'contradictory premises': 'Contradictory premises' }[outcome.verdict];
 }
 
@@ -97,6 +120,31 @@ export function labelOf({ kind, outcome, pending }: CheckedStep): string {
 export function toneOf({ outcome, pending }: CheckedStep): string {
   if (pending) return 'pending';
   if (!outcome) return 'unjudged';
-  if (outcome.missingPremise) return 'missing';
+  if (outcome.missingPremise && !needsArgument(outcome)) return 'missing';
   return outcome.verdict === 'contradictory premises' ? 'contradiction' : outcome.verdict;
+}
+
+export interface Count {
+  label: string;
+  count: number;
+  tone: string;
+  /** Lean gives verdicts, Claude gives opinions. They are never added up. */
+  by: 'Lean' | 'Claude' | 'nobody';
+}
+
+const RESULTS = ['valid', 'missing a premise', 'missing an argument', 'invalid', 'with contradictory premises', 'undecided', 'strong', 'fair', 'weak', 'not weighed'] as const;
+
+function resultOf({ outcome, assessment }: CheckedStep): (typeof RESULTS)[number] {
+  if (!outcome) return assessment?.strength ?? 'not weighed';
+  if (outcome.missingPremise) return needsArgument(outcome) ? 'missing an argument' : 'missing a premise';
+  return outcome.verdict === 'contradictory premises' ? 'with contradictory premises' : outcome.verdict;
+}
+
+/** How many settled steps turned out which way, always in the same order. */
+export function countsOf(steps: CheckedStep[]): Count[] {
+  const groups = Object.groupBy(steps.filter(({ pending }) => !pending), resultOf);
+  return RESULTS.flatMap((label) => {
+    const [first, ...rest] = groups[label] ?? [];
+    return first ? [{ label, count: rest.length + 1, tone: toneOf(first), by: first.outcome ? ('Lean' as const) : first.assessment ? ('Claude' as const) : ('nobody' as const) }] : [];
+  });
 }

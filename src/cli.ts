@@ -6,7 +6,8 @@ import { createClaude } from './lib/claude/client.ts';
 import { assertLeanWorks } from './lib/lean/check.ts';
 import { dockerRunner, localRunner } from './lib/lean/runner.ts';
 import { checkText } from './lib/pipeline.ts';
-import type { Report } from './lib/report.ts';
+import { countsText } from './lib/export.ts';
+import { labelOf, supportOf, type Report } from './lib/report.ts';
 
 const USAGE = `Usage: npm run check -- <text file> [options]
 
@@ -38,17 +39,22 @@ async function main(): Promise<void> {
   console.log(values.json ? JSON.stringify(report, null, 2) : format(report));
 }
 
-function format({ steps, score, mainConclusion, costInDollars }: Report): string {
-  const lines = [
-    score
-      ? `Validity score: ${Math.round(score.value * 100)}% (${score.valid} of ${score.decided} decided steps valid, ${score.undecided} undecided)`
-      : 'Validity score: none, because no deductive step was decided',
-  ];
-  if (mainConclusion) lines.push(`Main conclusion (${mainConclusion.stepId}): ${mainConclusion.supported ? 'supported' : 'not supported'} all the way down`);
-  for (const { id, kind, premises, conclusion, outcome, restsOnFailedStep } of steps) {
-    lines.push('', `${id}  ${outcome ? outcome.verdict.toUpperCase() : `NOT DEDUCTIVE (${kind})`}${restsOnFailedStep ? ', rests on a failed step' : ''}`);
+function format({ steps, mainConclusion, costInDollars }: Report): string {
+  const lines = [`Result: ${countsText({ steps })}`];
+  if (mainConclusion) {
+    const main = steps.find(({ id }) => id === mainConclusion.stepId)!;
+    const support = { proven: 'follows all the way down', weighed: 'rests partly on steps that can only be weighed', failed: 'not shown to follow' };
+    lines.push(`Main conclusion (${main.id}): ${support[supportOf(main, steps)]}`);
+  }
+  for (const step of steps) {
+    const { id, premises, conclusion, outcome, assessment, restsOnFailedStep } = step;
+    lines.push('', `${id}  ${labelOf(step).toUpperCase()}${restsOnFailedStep ? ', rests on a failed step' : ''}`);
     for (const premise of premises) lines.push(`  Assumes: ${premise.text}${premise.fromStep ? ` (from ${premise.fromStep})` : ''}`);
-    lines.push(`  Concludes: ${conclusion.text}`);
+    lines.push(`  Concludes (${conclusion.level}): ${conclusion.text}`);
+    if (assessment) {
+      lines.push(`  Takes for granted: ${assessment.assumption}`, `  For it: ${assessment.support}`, `  Against it: ${assessment.objection}`);
+      lines.push(`  Would make it stronger: ${assessment.improvement}`, '  (Weighed by Claude, not proven)');
+    }
     if (!outcome) continue;
     if (outcome.reading) lines.push(`  I read this as: ${outcome.reading}`);
     if (outcome.uncertainTranslation) lines.push(`  Translation uncertain: ${outcome.uncertainTranslation}`);
@@ -56,6 +62,7 @@ function format({ steps, score, mainConclusion, costInDollars }: Report): string
     if (outcome.logic) lines.push(`  Logic used: ${outcome.logic}`);
     if (outcome.fallacy) lines.push(`  Known mistake: ${outcome.fallacy}`);
     if (outcome.missingPremise) lines.push(`  Would follow if you also assume (added by apodeix): ${outcome.missingPremise}`);
+    if (outcome.missingPremiseNote) lines.push(`  ${outcome.missingPremiseNote.obvious ? 'Easy to accept' : 'Needs an argument'}: ${outcome.missingPremiseNote.why}`);
   }
   return [...lines, '', `Cost: $${costInDollars.toFixed(3)}`].join('\n');
 }
