@@ -1,5 +1,7 @@
 # apodeix
 
+> **Proof of concept.** Apodeix is only a prototype, made to show how philosophy can benefit from computer-aided proofs and artificial intelligence.
+
 Checks whether the conclusions in a philosophical text follow from what the text assumes. Claude finds the arguments and translates them into Lean; only Lean decides whether a step is valid. Analogies, inductions and explanations can't be proven, so Claude weighs those, marked as its opinion. It judges reasoning, never facts.
 
 You paste a text in a small web app that runs on your own computer. The [design](docs/design.md) says what it does and does not do. The words it uses are explained in the [glossary](GLOSSARY.md).
